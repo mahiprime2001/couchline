@@ -150,7 +150,9 @@ const room2 = sh.url();
 const [fc] = await Promise.all([sh.waitForEvent('filechooser'), sh.locator('button:has-text("Stream a file"), button:has-text("Choose a video file")').first().click()]);
 await fc.setFiles(clip);
 await sh.waitForSelector('text=STREAMING', { timeout: 15000 });
+// a viewer without a direct connection: only the stream through the room server can be rewound, so only it has the gear
 const sv = await mk();
+await sv.context().addInitScript(() => { delete window.RTCPeerConnection; });
 await sv.goto(room2);
 await sv.fill('input[placeholder="Your nickname"]', 'W');
 await sv.click('button:has-text("Join")');

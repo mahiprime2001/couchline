@@ -47,27 +47,35 @@ await host.fill('input[aria-label="Search YouTube or paste a link"]', 'me at the
 await host.click('.queue-panel button:has-text("Search")');
 await host.waitForSelector('.yt-results .yt-list li', { timeout: 60000 });
 const rows = host.locator('.yt-results .yt-list li');
-// song 1 is the longer result (it must still be playing when the test presses Next), song 2 the short one
-const t1 = await rows.nth(1).locator('.yt-meta b').innerText();
-const t2 = await rows.nth(0).locator('.yt-meta b').innerText();
-await rows.nth(1).locator('button[aria-label^="Play "]').click();
-await rows.nth(0).locator('button:has-text("Add")').click();
+// Song 1 must still be playing when the test presses Next, so it is picked by length: YouTube changes the order of its
+// results. (The same search again is answered from the server's cache, in the order the page shows.)
+const found = await host.evaluate(async () => (await (await fetch('/api/yt/search?q=me%20at%20the%20zoo')).json()).entries);
+const long = found.findIndex((e) => e.duration >= 150 && e.duration <= 900);
+const short = found.findIndex((e, i) => i !== long && e.duration && e.duration < 60 && e.title !== found[long]?.title);
+if (long < 0 || short < 0) throw new Error('the search found no long and short video to test with');
+const t1 = await rows.nth(long).locator('.yt-meta b').innerText();
+const t2 = await rows.nth(short).locator('.yt-meta b').innerText();
+await rows.nth(long).locator('button[aria-label^="Play "]').click();
+await rows.nth(short).locator('button:has-text("Add")').click();
 
 const started = Date.now();
-const npTitle = () => viewer.locator('.np-art b').innerText();
-check('the viewer sees the now-playing screen for song 1', await waitFor(async () => (await npTitle()).includes(t1.slice(0, 15))), t1);
+const npTitle = () => viewer.locator('.np-art b').innerText({ timeout: 1000 });
+const hostStatus = () => host.locator('.hosted-status').innerText({ timeout: 1000 }).catch(() => 'no status shown');
+check('the viewer sees the now-playing screen for song 1', await waitFor(async () => (await npTitle()) === t1), `${t1} | the host sees: ${await hostStatus()}`);
 console.log(`      (song 1 ready for the viewer after ${((Date.now() - started) / 1000).toFixed(1)} s)`);
 check('...with its cover art', (await viewer.locator('.np-art .np-cover img').count()) === 1);
 check('...and it is sound only (no picture)', await viewer.evaluate(() => document.querySelector('.video-area video').videoWidth === 0));
 check('...and it is actually playing', await waitFor(async () => viewer.evaluate(() => { const v = document.querySelector('.video-area video'); return v.currentTime > 1 && !v.paused; }), 20000));
-check('the screen names the next song', (await viewer.locator('.np-next').innerText().catch(() => '')).includes(t2.slice(0, 15)));
+check('the screen names the next song', (await viewer.locator('.np-next').innerText().catch(() => '')).includes(t2));
 
-// give the host page time to fetch song 2 ahead, then skip to it
-await sleep(12000);
+// let the host page fetch song 2 ahead, then skip to it. The server converts one song at a time, so song 2 is only
+// ready once song 1 is fully converted.
+await waitFor(async () => (await hostStatus()).includes('Fully converted'), 60000);
+await sleep(5000);
 await host.click('.subtabs button:has-text("Playing now")');
 await host.click('.queue-tools button:has-text("Next")');
 const skipped = Date.now();
-check('after Next, song 2 is on everyone’s screen', await waitFor(async () => (await npTitle()).includes(t2.slice(0, 15)), 30000), t2);
+check('after Next, song 2 is on everyone’s screen', await waitFor(async () => (await npTitle()) === t2, 30000), t2);
 const wait2 = (Date.now() - skipped) / 1000;
 console.log(`      (song 2 ready ${wait2.toFixed(1)} s after Next)`);
 check('the preloaded song starts within 6 seconds', wait2 < 6, `${wait2.toFixed(1)} s`);

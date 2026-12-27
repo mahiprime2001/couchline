@@ -135,7 +135,8 @@ const barBtn = lh.locator('button:has-text("Share screen / tab")');
 check('...and the room-bar button is visible but disabled, with a reason', (await barBtn.count()) === 1 && (await barBtn.isDisabled()) && ((await barBtn.getAttribute('title')) ?? '').includes('Not available'));
 await lh.screenshot({ path: join(OUT, 'm-limited-host.png') });
 
-// ---- 5. an iPhone-like viewer (no MediaSource) watching a desktop host's stream
+// ---- 5. iPhone-like viewers (no MediaSource) watching a desktop host's stream: they get it over a direct connection,
+// and a clear message when that is not possible either
 const dctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
 await dctx.addInitScript(() => { delete window.showOpenFilePicker; });
 const dhost = await dctx.newPage();
@@ -147,16 +148,29 @@ const room2 = dhost.url();
 const [fc] = await Promise.all([dhost.waitForEvent('filechooser'), dhost.locator('button:has-text("Stream a file"), button:has-text("Choose a video file")').first().click()]);
 await fc.setFiles(clip);
 await dhost.waitForSelector('text=STREAMING', { timeout: 15000 });
-const ictx = await browser.newContext({ ...phone });
-await ictx.addInitScript(() => { delete window.MediaSource; delete window.ManagedMediaSource; });
-const iv = await ictx.newPage();
-iv.on('pageerror', (e) => console.log('   [pageerror on iPhone-like viewer]', e.message));
-await iv.goto(room2);
-await iv.fill('input[placeholder="Your nickname"]', 'iPhoneLike');
-await iv.tap('button:has-text("Join")');
-await sleep(4000);
+const iphone = async (nick, direct) => {
+  const ictx = await browser.newContext({ ...phone });
+  await ictx.addInitScript((rtc) => {
+    delete window.MediaSource;
+    delete window.ManagedMediaSource;
+    if (!rtc) delete window.RTCPeerConnection;
+  }, direct);
+  const page = await ictx.newPage();
+  page.on('pageerror', (e) => console.log(`   [pageerror on ${nick}]`, e.message));
+  await page.goto(room2);
+  await page.fill('input[placeholder="Your nickname"]', nick);
+  await page.tap('button:has-text("Join")');
+  return page;
+};
+const direct = await iphone('iPhoneDirect', true);
+const moving = await direct
+  .waitForFunction(() => { const v = document.querySelector('.video-area video'); return v?.srcObject && v.videoWidth > 0 && v.currentTime > 1; }, null, { timeout: 20000 })
+  .then(() => true, () => false);
+check('viewer without MediaSource still gets the picture, over a direct connection', moving);
+const iv = await iphone('iPhoneLike', false);
+await iv.locator('.overlay-msg', { hasText: 'cannot play' }).waitFor({ timeout: 10000 }).catch(() => undefined);
 const banner = (await iv.locator('.overlay-msg').allTextContents()).join(' ');
-check('viewer without MediaSource gets a clear message, not a crash', banner.toLowerCase().includes('cannot play'), JSON.stringify(banner));
+check('viewer without MediaSource or a direct connection gets a clear message, not a crash', banner.toLowerCase().includes('cannot play'), JSON.stringify(banner));
 check('...and can still use the chat in that room', (await iv.locator('.chat-form input').count()) > 0);
 await iv.screenshot({ path: join(OUT, 'm-iphone-like-viewer.png') });
 
