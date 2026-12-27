@@ -1,6 +1,6 @@
 # Couchline
 
-Watch videos together in a room, like a Discord channel. No accounts, no database, nothing stored.
+Watch videos together in a room, like a Discord channel. No accounts, no database, nothing kept after a room closes.
 
 - **Link mode:** paste a YouTube link (or a direct .mp4/.webm/.mov link). Everyone stays in sync. A magnet link or `.torrent` link works too: only the host can add one, and the server downloads the biggest video or audio file in the torrent, then hosts it like an upload. Torrents need ffmpeg on the server, not yt-dlp.
 - **Host stream:** the host plays a file from their own computer (or shares a tab/screen) and it streams live through the room server to the viewers. Nothing is stored on the server.
@@ -46,7 +46,7 @@ The host can press **☁️ Upload & host (any format)** in the room. The file g
 
 - **Needs the Node backend.** ffmpeg + ffprobe come with `pnpm install` (see above). The Cloudflare Worker backend cannot run ffmpeg, so there the button is disabled with an explanation.
 - **Fast when it can be:** H.264 video is copied, not re-encoded, and sound is always converted to AAC (this is what fixes AC3/DTS files). Other video (HEVC, AV1, old codecs) is re-encoded to H.264, which depends on the server's CPU.
-- **Not stored for long:** files live in `apps/server/.media`, are deleted when the room closes, after `MEDIA_TTL_HOURS` (default 6), when a room has more than its 8 most recent videos (`MEDIA_PER_ROOM`), and on every server restart.
+- **Not stored for long:** files live in `apps/server/.media`, are deleted when the room closes, after `MEDIA_TTL_HOURS` (default 6), and when a room has more than its 8 most recent videos (`MEDIA_PER_ROOM`). A server restart keeps finished videos of open rooms; one that was still converting is lost.
 - **Links only reach public addresses.** yt-dlp and `.torrent` downloads refuse private ones (your router, other services on the server), including through a redirect. Set `ALLOW_PRIVATE_LINKS=1` to play videos from another device on your own network. The trackers and peers named inside a torrent are not filtered.
 - **Request limits, per visitor:** 40 YouTube searches or link checks a minute, 40 video downloads in 10 minutes, 60 GIF searches a minute, and 10 wrong room passwords in 5 minutes. At most 4 YouTube lookups run at once. Everyone behind one home router counts as one visitor. If the server sits behind a proxy on another machine or container, set `TRUST_PROXY=1` (the Docker setup does), or all visitors share one allowance; never set it on a server people reach directly.
 - **Limits (environment variables):** `MAX_UPLOAD_MB` (default 4096), `MAX_MEDIA_GB` total (default 20), one conversion at a time.
@@ -71,6 +71,8 @@ pnpm smoke        # WebSocket protocol checks; needs `pnpm dev` running
 pnpm smoke:voice  # voice, camera and host-stream relay checks (binary frames); needs `pnpm dev` running
 pnpm e2e          # real Chrome: link mode + host-stream mode; needs `pnpm dev` and Chrome/Edge installed
 pnpm e2e:fullscreen  # real Chrome: chat and cameras over a fullscreen picture, quieter video while someone talks
+pnpm smoke:restart  # rooms survive a crash and a restart; starts its own server
+pnpm e2e:restart  # the same in real Chrome, mid-video and mid-stream; needs `pnpm build` first
 pnpm smoke:limits # request limits, password guessing and private links; starts its own server
 pnpm e2e:voice    # real Chrome with a fake mic/camera: listening, speaking outline, mute badges, reconnecting
 ```
@@ -81,6 +83,15 @@ pnpm e2e:voice    # real Chrome with a fake mic/camera: listening, speaking outl
 |---|---|---|
 | Link | Host rights pass to the longest-present member; the original host can reclaim | 1 min after the room is empty |
 | Stream | Stream pauses ("host away"), viewers keep what they buffered; the host can resume from the saved position | 1 min after the room is empty |
+
+### Restarts
+
+Open rooms survive a restart or a crash of the Node server. People's pages reconnect by themselves, for about two minutes. What is playing, Up next, "Played", polls, roles, mutes, bans, the lock and the password all come back, and a host stream starts again from the host's page. A crash loses at most the last 3 seconds. A room nobody returns to is wiped after 2 minutes.
+
+- **What is written to disk:** one small file, `apps/server/.state/rooms-<port>.json` (`STATE_DIR` moves it). It is rewritten while rooms are open and deleted when the last one closes. It holds room passwords and host tokens, so only the user the server runs as may read it (on Windows, whoever can read that folder). If you stop the server for good while rooms are open, the file stays until the next start, or until you delete it.
+- **Chat is never written.** People who were in the room still see it on their own screen, but the pictures in it are gone and people who join later start with an empty chat.
+- **`KEEP_ROOMS=0`** turns this off: a restart then closes every room, and nothing is written.
+- **Cloudflare:** not supported there. Rooms close when the worker restarts.
 
 ## Limits (by design)
 
@@ -107,7 +118,7 @@ pnpm e2e:voice    # real Chrome with a fake mic/camera: listening, speaking outl
 
 5. Open `https://watch.example.com`. Caddy fetches and renews the https certificate by itself.
 
-To update later: `git pull && DOMAIN=watch.example.com docker compose up -d --build` (this restarts the server, which closes open rooms). Uploaded and downloaded videos are kept in a Docker volume for `MEDIA_TTL_HOURS` (6 by default) and then removed.
+To update later: `git pull && DOMAIN=watch.example.com docker compose up -d --build` (this restarts the server; open rooms come back within seconds, see "Restarts"). Uploaded and downloaded videos are kept in a Docker volume for `MEDIA_TTL_HOURS` (6 by default) and then removed.
 
 The server's **upload bandwidth** decides how many people a call or stream can hold: each camera, microphone and host stream goes to every person in the room from the server. As a rough guide, a camera is up to about 0.45 Mbps per viewer and a host stream 0.8 to 2.5 Mbps per viewer.
 
@@ -118,7 +129,7 @@ pnpm install
 pnpm start        # builds the web app, then runs the server on http://0.0.0.0:8787  (PORT=80 pnpm start to change)
 ```
 
-Put it behind HTTPS (Caddy, nginx, or a host like Render/Railway/Fly). HTTPS is required in production for the microphone, screen share and the file picker. Rooms live in that process's memory, so restarting it closes every room.
+Put it behind HTTPS (Caddy, nginx, or a host like Render/Railway/Fly). HTTPS is required in production for the microphone, screen share and the file picker. Rooms survive a restart of that process (see "Restarts").
 
 **Option B: Cloudflare (serverless, free tier):**
 

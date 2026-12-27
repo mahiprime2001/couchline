@@ -2,7 +2,7 @@
 # On the server, with a domain pointing at it:
 #   cd deploy
 #   DOMAIN=watch.example.com docker compose up -d --build
-# Ports 80 and 443 must be open. Rooms live in memory: restarting the couchline container closes every room.
+# Ports 80 and 443 must be open. Open rooms survive a restart or an update of the couchline container.
 services:
   couchline:
     build: ..
@@ -16,6 +16,7 @@ services:
       TENOR_KEY: ${TENOR_KEY:-}
     volumes:
       - media:/data/media
+      - state:/data/state
 
   caddy:
     image: caddy:2
@@ -33,5 +34,6 @@ services:
 
 volumes:
   media:
+  state:
   caddy_data:
   caddy_config:

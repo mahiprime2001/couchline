@@ -90,7 +90,7 @@ export type RoomPhase = 'LINK_ACTIVE' | 'STREAM_LIVE' | 'STREAM_HOST_AWAY';
 export type RepeatMode = 'off' | 'all' | 'one';
 
 export type ServerMsg =
-  | { t: 'welcome'; you: Member; hostToken?: string; serverTime: number; room: RoomSnapshot }
+  | { t: 'welcome'; you: Member; hostToken?: string; resume: string; serverTime: number; room: RoomSnapshot }
   | { t: 'members'; members: Member[] }
   | { t: 'sync'; sync: SyncState }
   | { t: 'stream'; stream: StreamInfo }

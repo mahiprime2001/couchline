@@ -4,5 +4,6 @@
 tools
 .media
 apps/server/.media
+**/.state
 .git
 *.log

@@ -11,6 +11,8 @@ export const LIMITS = {
   queueMax: 200, // room for a whole YouTube playlist
   graceLinkMs: 60_000, // an empty room is wiped after a minute without anyone rejoining
   graceStreamMs: 60_000,
+  graceRestartMs: 120_000, // after a server restart: how long a room waits for its people to reconnect
+  hostWaitMs: 20_000, // ...and how long those who are back wait for their host before someone else takes over
   passwordTries: 10, // wrong room passwords from one visitor within passwordWindowMs, before they have to wait
   passwordWindowMs: 5 * 60_000,
   mediaBacklog: 150_000, // bytes queued for one person (about 2 s of one camera) before their video is skipped; sound is never skipped
@@ -56,6 +58,8 @@ export const ClientMsg = z.discriminatedUnion('t', [
     sessionId: z.string().min(8).max(64),
     create: z.boolean().optional(),
     hostToken: z.string().max(64).optional(),
+    /** the private key from an earlier welcome: gives this person their role back after a server restart */
+    resume: z.string().max(64).optional(),
     password: z.string().max(64).optional(),
   }),
   z.object({ t: z.literal('chat'), text: z.string().trim().min(1).max(LIMITS.chatLen) }),

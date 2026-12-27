@@ -5,6 +5,7 @@ dist
 *.log
 tools
 .media
+.state
 
 # screenshots left by test runs
 /*.png

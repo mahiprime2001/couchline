@@ -42,8 +42,9 @@ jobs:
           timeout 60 bash -c 'until curl -sf localhost:8787/api/health; do sleep 0.5; done'
       - run: pnpm smoke
       - run: pnpm smoke:voice
-      # these two start a server of their own
+      # these start a server of their own
       - run: pnpm smoke:limits
+      - run: pnpm smoke:restart
       - run: node scripts/e2e-torrent.mjs
       - name: Server log
         if: failure()
@@ -56,7 +57,7 @@ jobs:
     strategy:
       fail-fast: false # one broken suite should not hide the others
       matrix:
-        suite: [chat, controls, fullscreen, hosted, link, mobile, rtc, stream, voice]
+        suite: [chat, controls, fullscreen, hosted, link, mobile, restart, rtc, stream, voice]
     env:
       BASE: http://localhost:8787
       SCREENSHOTS: ${{ github.workspace }}/screenshots
