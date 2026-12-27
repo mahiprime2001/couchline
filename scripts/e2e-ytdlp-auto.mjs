@@ -5,7 +5,9 @@
 import { chromium } from 'playwright-core';
 
 const BASE = process.env.BASE ?? 'http://localhost:5173';
-const LINK = process.env.LINK ?? 'https://www.youtube.com/watch?v=jNQXAC9IVRw';
+// 6 minutes long, because the room plays on while the copy is made and a short clip would be over before the switch;
+// and low resolution, because the copy has to be made faster than it plays
+const LINK = process.env.LINK ?? 'https://www.youtube.com/watch?v=dMH0bHeiRNg';
 let failures = 0;
 const check = (name, ok, extra = '') => {
   console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${ok ? '' : '  ' + extra}`);
@@ -72,7 +74,7 @@ check('the viewer plays the hosted copy, not the YouTube embed', !!state && stat
 
 // the copy takes over where the room already was, instead of starting again from 0:00
 const elapsed = (Date.now() - clicked) / 1000;
-check('the copy picks up near where the room was (no restart from 0:00)', !!state && state.cur > Math.min(elapsed, 19) - 6, `at ${state?.cur?.toFixed(1)} s, ${elapsed.toFixed(1)} s after Play`);
+check('the copy picks up near where the room was (no restart from 0:00)', !!state && state.cur > elapsed - 6, `at ${state?.cur?.toFixed(1)} s, ${elapsed.toFixed(1)} s after Play`);
 
 await browser.close();
 console.log(failures ? `\n${failures} check(s) failed.` : '\nAll auto yt-dlp e2e checks passed.');

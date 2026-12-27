@@ -554,7 +554,7 @@ export function createMedia(opts: MediaOptions) {
   }
 
   /** `audio`: music mode, only the best sound (a few MB, ready in seconds) instead of up to 1080p video */
-  function download(item: Item, link: string, audio: boolean): void {
+  function download(item: Item, link: string, audio: boolean, retries = 2): void {
     const dir = dirOf(item.id);
     const args = [
       ...ytdlpAuthArgs(),
@@ -596,6 +596,13 @@ export function createMedia(opts: MediaOptions) {
       item.proc = null;
       if (!items.has(item.id)) return; // removed while downloading
       const file = code === 0 ? readdirSync(dir).find((f) => f.startsWith('download.') && !/\.(part|ytdl|temp)$/.test(f)) : undefined;
+      if (!file && retries > 0 && /HTTP Error 403/.test(errTail)) {
+        // YouTube refuses some downloads when several are asked for close together. Starting over gets new download
+        // addresses, which usually work.
+        console.log(`[media ${item.id.slice(0, 8)}] the site refused the download (403), trying again`);
+        setTimeout(() => items.has(item.id) && download(item, link, audio, retries - 1), 2000);
+        return;
+      }
       if (!file) {
         const lines = errTail.split('\n').map((l) => l.trim()).filter(Boolean);
         item.state = 'error';

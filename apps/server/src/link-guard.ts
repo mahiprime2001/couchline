@@ -53,6 +53,13 @@ export async function assertPublicLink(link: string): Promise<void> {
   });
 }
 
+/**
+ * How long to wait for one address before trying one of the other kind (IPv6 or IPv4). Node's own 0.25 s is so short
+ * that a busy moment can switch kinds between two connections, and YouTube only serves a video to the address that
+ * asked for its link.
+ */
+const autoSelectFamilyAttemptTimeout = 2000;
+
 let proxyUrl: string | null = null;
 
 /** The yt-dlp options that send its traffic through the guard. */
@@ -100,7 +107,7 @@ export async function startLinkGuard(): Promise<string> {
     const host = bare(m[1]!);
     if (isPrivateLiteral(host)) return refuse('403 Forbidden');
     let open = false;
-    const out = connect({ host, port, lookup: publicLookup }, () => {
+    const out = connect({ host, port, lookup: publicLookup, autoSelectFamilyAttemptTimeout }, () => {
       open = true;
       client.write('HTTP/1.1 200 Connection established\r\n\r\n');
       if (head.length) out.write(head);
