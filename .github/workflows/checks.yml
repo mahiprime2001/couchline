@@ -1,0 +1,86 @@
+# Runs on every pull request and every push to main.
+# Not here: the suites that need YouTube or Vimeo (music, queue, sites, ytdlp, ytdlp-auto). Those sites often refuse
+# requests from data centers, so they would fail for reasons that have nothing to do with the change. Run them by hand.
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# a newer push to the same pull request replaces the run in progress; runs on main always finish
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  code:
+    name: Types, unit tests, build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  server:
+    name: Server
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: node scripts/setup-tools.mjs --yt-dlp-only
+      - name: Start the server
+        run: |
+          pnpm --filter @wp/server start > server.log 2>&1 &
+          timeout 60 bash -c 'until curl -sf localhost:8787/api/health; do sleep 0.5; done'
+      - run: pnpm smoke
+      - run: pnpm smoke:voice
+      # these two start a server of their own
+      - run: pnpm smoke:limits
+      - run: node scripts/e2e-torrent.mjs
+      - name: Server log
+        if: failure()
+        run: cat server.log
+
+  browser:
+    name: Browser (${{ matrix.suite }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false # one broken suite should not hide the others
+      matrix:
+        suite: [chat, controls, fullscreen, hosted, link, mobile, rtc, stream, voice]
+    env:
+      BASE: http://localhost:8787
+      SCREENSHOTS: ${{ github.workspace }}/screenshots
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - run: pnpm build
+      - name: Start the server
+        run: |
+          mkdir -p screenshots
+          pnpm --filter @wp/server start > server.log 2>&1 &
+          timeout 60 bash -c 'until curl -sf localhost:8787/api/health; do sleep 0.5; done'
+      - name: Make a test video
+        run: |
+          ffmpeg=$(node -p "require('./apps/server/node_modules/ffmpeg-static')")
+          "$ffmpeg" -loglevel error -f lavfi -i testsrc=d=60:s=640x360:r=24 -f lavfi -i sine=440:d=60 \
+            -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac clip.mp4
+      - run: node scripts/e2e-${{ matrix.suite }}.mjs clip.mp4 # suites that make their own video ignore it
+      - name: Server log
+        if: failure()
+        run: cat server.log
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: screenshots-${{ matrix.suite }}
+          path: screenshots
+          if-no-files-found: ignore

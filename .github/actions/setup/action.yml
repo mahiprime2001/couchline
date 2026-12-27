@@ -1,0 +1,12 @@
+name: Set up Couchline
+description: pnpm, Node and the project's packages (ffmpeg and ffprobe come with them)
+runs:
+  using: composite
+  steps:
+    - uses: pnpm/action-setup@v6 # the version comes from "packageManager" in package.json
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22 # the same as the Dockerfile
+        cache: pnpm
+    - run: pnpm install --frozen-lockfile
+      shell: bash
