@@ -121,6 +121,8 @@ const picture = (page) =>
     await sleep(500);
   }
   check('viewer falls back to the room server and gets the picture', !!p?.served, JSON.stringify(p));
+  // the player first collects a few seconds of video, so playing starts up to about 4 s after the first frame
+  for (let i = 0; i < 50 && !((await picture(viewer))?.cur > 0); i++) await sleep(200);
   const a = await picture(viewer);
   await sleep(3000);
   const b = await picture(viewer);

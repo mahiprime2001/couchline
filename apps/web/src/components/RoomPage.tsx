@@ -8,6 +8,7 @@ import { ChatPanel, PeoplePanel, QueuePanel, RoomPanel } from './Panels';
 import { ReactionBar, ReactionLayer } from './Reactions';
 import { VoiceBar } from './VoiceBar';
 import { CallGrid } from './CallGrid';
+import { FullscreenOverlay } from './FullscreenOverlay';
 import { checkLink, useAutoplaySuggestions, useServerOutdated, useYtdlp } from '../lib/ytlists';
 import { canControlPlayback, isTorrentLink, parseLink } from '@wp/shared';
 import { useToast } from '../lib/toast';
@@ -150,6 +151,10 @@ export function RoomPage({ code, navigate }: { code: string; navigate: (p: strin
     if (sync.mode === 'stream' || sync.mode === 'link') setShowStream(false);
   }, [sync.mode]);
 
+  // phones (iPhone Safari, some Android browsers) cannot make a page fullscreen: then the player fills the screen with
+  // the same layout instead (the stage's .pseudo-fs class)
+  const [pseudoFs, setPseudoFs] = useState(false);
+
   // Fullscreen: hide the controls and the mouse cursor after 3 s without movement, bring them back on any activity.
   useEffect(() => {
     const el = wrapRef.current;
@@ -158,12 +163,13 @@ export function RoomPage({ code, navigate }: { code: string; navigate: (p: strin
     const wake = () => {
       el.classList.remove('idle');
       window.clearTimeout(timer);
-      if (document.fullscreenElement === el) timer = window.setTimeout(() => el.classList.add('idle'), 3000);
+      if (document.fullscreenElement === el || pseudoFs) timer = window.setTimeout(() => el.classList.add('idle'), 3000);
     };
     el.addEventListener('mousemove', wake);
     el.addEventListener('pointerdown', wake);
     document.addEventListener('keydown', wake);
     document.addEventListener('fullscreenchange', wake);
+    if (pseudoFs) wake(); // no fullscreenchange event announces this one
     return () => {
       window.clearTimeout(timer);
       el.classList.remove('idle');
@@ -172,7 +178,7 @@ export function RoomPage({ code, navigate }: { code: string; navigate: (p: strin
       document.removeEventListener('keydown', wake);
       document.removeEventListener('fullscreenchange', wake);
     };
-  }, [status]);
+  }, [status, pseudoFs]);
 
   const leave = () => {
     sessionStorage.removeItem(`wp-joined-${code}`);
@@ -180,11 +186,21 @@ export function RoomPage({ code, navigate }: { code: string; navigate: (p: strin
     navigate('/');
   };
 
+  // while the player is fullscreen, the chat and the video chat are drawn over the picture (FullscreenOverlay)
+  const [inFullscreen, setInFullscreen] = useState(false);
+  useEffect(() => {
+    const check = () => setInFullscreen(wrapRef.current !== null && document.fullscreenElement === wrapRef.current);
+    document.addEventListener('fullscreenchange', check);
+    return () => document.removeEventListener('fullscreenchange', check);
+  }, []);
+
   const fullscreen = () => {
     const el = wrapRef.current;
     if (!el) return;
-    if (document.fullscreenElement) void document.exitFullscreen();
-    else void el.requestFullscreen?.();
+    if (document.fullscreenElement) return void document.exitFullscreen();
+    if (pseudoFs) return setPseudoFs(false);
+    if (!el.requestFullscreen) return setPseudoFs(true);
+    el.requestFullscreen().catch(() => setPseudoFs(true));
   };
 
   const copyInvite = async () => {
@@ -337,9 +353,10 @@ export function RoomPage({ code, navigate }: { code: string; navigate: (p: strin
 
       <div className="main">
         <section className="left">
-          <div className="stage" ref={wrapRef}>
+          <div className={`stage${pseudoFs ? ' pseudo-fs' : ''}`} ref={wrapRef}>
             {stage}
             <ReactionLayer />
+            {(inFullscreen || pseudoFs) && <FullscreenOverlay />}
           </div>
 
           <CallGrid />

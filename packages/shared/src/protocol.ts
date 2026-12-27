@@ -11,6 +11,8 @@ export const LIMITS = {
   queueMax: 200, // room for a whole YouTube playlist
   graceLinkMs: 60_000, // an empty room is wiped after a minute without anyone rejoining
   graceStreamMs: 60_000,
+  passwordTries: 10, // wrong room passwords from one visitor within passwordWindowMs, before they have to wait
+  passwordWindowMs: 5 * 60_000,
   mediaBacklog: 150_000, // bytes queued for one person (about 2 s of one camera) before their video is skipped; sound is never skipped
   streamBacklog: 4_000_000, // bytes queued for one stream viewer before they are skipped and the host starts afresh for them
   mediaFrame: 256_000, // bytes in one binary voice or camera frame (a key frame of a 640-wide picture is well under this)

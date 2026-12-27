@@ -13,6 +13,8 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { RoomCore, iceServers, makeCode, type WebSocketLike } from '@wp/room';
 import { createMedia } from './media.js';
 import { createYt, type YtList } from './yt.js';
+import { createRateLimit, visitorOf } from './limits.js';
+import { assertPublicLink, startLinkGuard } from './link-guard.js';
 
 const PORT = Number(process.env.PORT ?? 8787);
 const HOST = process.env.HOST ?? '0.0.0.0'; // reachable from other devices on the Wi-Fi
@@ -91,6 +93,23 @@ if (YTDLP.bundled) {
   spawn(YTDLP.path, ['-U'], { windowsHide: true, stdio: 'ignore' }).on('error', () => undefined);
 }
 
+// How much one visitor may ask for (everyone behind the same home router counts as one visitor)
+const lookupLimit = createRateLimit(40, 60_000); // YouTube searches, playlists, suggestions and link checks
+const fetchLimit = createRateLimit(40, 10 * 60_000); // videos the server downloads for a room
+const gifLimit = createRateLimit(60, 60_000);
+
+/** Counts the request, and answers it with "slow down" (returning true) when the visitor is over the limit. */
+function limited(req: IncomingMessage, res: ServerResponse, limit: (visitor: string) => number): boolean {
+  const wait = limit(visitorOf(req));
+  if (!wait) return false;
+  res.setHeader('retry-after', String(wait));
+  json(res, { error: `Too many requests. Try again in ${wait} second${wait === 1 ? '' : 's'}.` }, 429);
+  return true;
+}
+
+// yt-dlp only reaches public addresses (see link-guard.ts)
+await startLinkGuard();
+
 // YouTube-style hosting of uploaded videos (needs ffmpeg + ffprobe; see media.ts)
 const media = createMedia({
   dir: process.env.MEDIA_DIR ?? resolve(fileURLToPath(new URL('../.media', import.meta.url))),
@@ -104,6 +123,7 @@ const media = createMedia({
   qualities: process.env.MEDIA_QUALITIES === 'original' ? 'original' : 'auto',
   ytdlp: YTDLP.path,
   isHost: (room, token) => !!rooms.get(room)?.core.isHostToken(token),
+  tooManyFetches: (req, res) => limited(req, res, fetchLimit),
 });
 
 // YouTube search, playlists and suggestions for the Queue tab (yt-dlp, no API key; see yt.ts)
@@ -233,11 +253,13 @@ const server = createServer((req, res) => {
     if (url.pathname === '/api/media' && req.method === 'PUT') return media.upload(req, res, url);
     // yt-dlp: any room host may use it (a private server). It still needs the room's host token.
     if (url.pathname === '/api/media/fetch' && req.method === 'POST') return media.fetchUrl(req, res, url);
+    if (url.pathname.startsWith('/api/yt/') && limited(req, res, lookupLimit)) return;
     if (url.pathname === '/api/yt/check') {
       if (!media.ytdlpAvailable()) return json(res, { error: 'This server has no yt-dlp, so it can only play YouTube links and direct video files.' }, 501);
       const link = (url.searchParams.get('url') ?? '').trim();
       if (!/^https:\/\/\S+$/i.test(link) || link.length > 2000) return json(res, { error: 'Paste a full https link.' }, 400);
       try {
+        await assertPublicLink(link);
         return json(res, await yt.check(link));
       } catch (e) {
         return json(res, { error: (e as Error).message }, 422);
@@ -261,6 +283,7 @@ const server = createServer((req, res) => {
     if (mediaFile && (req.method === 'GET' || req.method === 'HEAD')) return media.serve(req, res, mediaFile[1]!, mediaFile[2]!);
     if (url.pathname === '/api/gif/search') {
       if (!process.env.GIPHY_KEY && !process.env.TENOR_KEY) return json(res, { error: 'GIF search needs a free GIPHY_KEY or TENOR_KEY on the server.' }, 501);
+      if (limited(req, res, gifLimit)) return;
       const q = (url.searchParams.get('q') ?? '').trim().slice(0, 80);
       try {
         return json(res, { results: await searchGifs(q) });
@@ -311,7 +334,7 @@ server.on('upgrade', (req, socket, head) => {
     ws.on('pong', () => alive.add(ws));
     // drop the room object once it is truly gone (never created, or wiped), so probes cannot pile up
     ws.on('close', () => setTimeout(() => !entry.core.isCreated() && rooms.get(code) === entry && rooms.delete(code), 0));
-    entry.core.attach(ws as unknown as WebSocketLike);
+    entry.core.attach(ws as unknown as WebSocketLike, visitorOf(req));
   });
 });
 

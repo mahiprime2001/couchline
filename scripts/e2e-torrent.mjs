@@ -10,8 +10,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SERVER = fileURLToPath(new URL('../apps/server', import.meta.url));
-const PORT = 8798;
-const TRACKER_PORT = 8799;
+const PORT = Number(process.env.TORRENT_PORT ?? 8798);
+const TRACKER_PORT = PORT + 1;
 const BASE = `http://127.0.0.1:${PORT}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failures = 0;

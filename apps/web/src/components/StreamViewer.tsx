@@ -3,6 +3,7 @@ import { clampSeek, type Cue } from '@wp/shared';
 import { onSeekRequest, onSignal, onStreamPiece, send, useRoom } from '../lib/room';
 import { StreamReceiver, type RecvStatus } from '../lib/streamReceiver';
 import { iceServers, RtcNode } from '../lib/screenRtc';
+import { TALKING_VOLUME, useTalking } from '../lib/talking';
 import { Controls, SubtitleOverlay, TapControls, useWake } from './Controls';
 import { useMediaSession, usePlayerShortcuts } from '../lib/shortcuts';
 import { SettingsMenu } from './SettingsMenu';
@@ -82,10 +83,11 @@ export function StreamViewer(props: Props) {
 function RtcVideo({ media, connecting, onFullscreen }: { media: MediaStream | null; connecting: boolean; onFullscreen(): void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const [needTap, setNeedTap] = useState(false);
+  const talking = useTalking();
   useEffect(() => {
     const v = videoRef.current;
-    if (v) v.volume = Number(localStorage.getItem('wp-volume') ?? 80) / 100;
-  }, []);
+    if (v) v.volume = (Number(localStorage.getItem('wp-volume') ?? 80) / 100) * (talking ? TALKING_VOLUME : 1);
+  }, [talking]);
   useEffect(() => {
     const v = videoRef.current;
     if (!v || !media) return;
@@ -154,6 +156,7 @@ function ServerStreamViewer({ onFullscreen }: Props) {
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('wp-volume') ?? 80));
   const [cues, setCues] = useState<Cue[] | null>(null);
   const [ready, setReady] = useState(false);
+  const talking = useTalking();
   const [tapShown, wakeTap] = useWake();
 
   // the receiver: setup messages from the host, and the stream's pieces relayed by the room server
@@ -185,9 +188,9 @@ function ServerStreamViewer({ onFullscreen }: Props) {
   }, [ready, stream.live, stream.epoch, hostId]);
 
   useEffect(() => {
-    if (videoRef.current) videoRef.current.volume = volume / 100;
+    if (videoRef.current) videoRef.current.volume = (volume / 100) * (talking ? TALKING_VOLUME : 1);
     localStorage.setItem('wp-volume', String(volume));
-  }, [volume]);
+  }, [volume, talking]);
 
   // follow the live edge, enforce the no-forward rule
   useEffect(() => {

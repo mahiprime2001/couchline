@@ -89,6 +89,8 @@ export class RoomCore {
   private streamSlow = new Map<string, number>();
   private known = new Set<string>();
   private banned = new Set<string>();
+  /** when each visitor (by address) recently got the room password wrong, so it cannot be guessed by trying many */
+  private wrongPasswords = new Map<string, number[]>();
   private sync = emptySync();
   private stream = emptyStream();
   private queue: QueueItem[] = [];
@@ -127,6 +129,7 @@ export class RoomCore {
     this.conns.clear();
     this.known.clear();
     this.banned.clear();
+    this.wrongPasswords.clear();
     this.sync = emptySync();
     this.stream = emptyStream();
     this.queue = [];
@@ -143,7 +146,7 @@ export class RoomCore {
   // ---------------------------------------------------------------- plumbing
 
   /** Hand a freshly accepted socket to the room. The client's first message must be `join`. */
-  attach(ws: WebSocketLike): void {
+  attach(ws: WebSocketLike, visitor = 'unknown'): void {
     let conn: Conn | null = null;
     const joinTimer = setTimeout(() => {
       if (!conn) ws.close(4000, 'join timeout');
@@ -170,7 +173,7 @@ export class RoomCore {
       const msg = parsed.data;
       if (!conn) {
         if (msg.t === 'join') {
-          conn = this.onJoin(ws, msg);
+          conn = this.onJoin(ws, msg, visitor);
           if (conn) clearTimeout(joinTimer);
         }
         return;
@@ -386,7 +389,7 @@ export class RoomCore {
 
   // -------------------------------------------------------------------- join
 
-  private onJoin(ws: WebSocketLike, msg: Extract<ClientMsg, { t: 'join' }>): Conn | null {
+  private onJoin(ws: WebSocketLike, msg: Extract<ClientMsg, { t: 'join' }>, visitor: string): Conn | null {
     const fail = (code: string, message: string): null => {
       this.sendTo(ws, { t: 'error', code, message });
       try {
@@ -417,7 +420,17 @@ export class RoomCore {
 
     if (!isHost && !wasKnown) {
       if (this.locked) return fail('locked', 'This room is locked.');
-      if (this.password && msg.password !== this.password) return fail('bad_password', 'Wrong room password.');
+      if (this.password) {
+        const now = Date.now();
+        const wrong = (this.wrongPasswords.get(visitor) ?? []).filter((t) => now - t < LIMITS.passwordWindowMs);
+        // refused before looking at the password, or a guesser could tell when they hit the right one
+        if (wrong.length >= LIMITS.passwordTries) return fail('bad_password', 'Too many wrong passwords. Wait a few minutes, then try again.');
+        if (msg.password !== this.password) {
+          // no password at all is just the first visit, before the page asks for it
+          if (msg.password) this.wrongPasswords.set(visitor, [...wrong, now]);
+          return fail('bad_password', 'Wrong room password.');
+        }
+      }
     }
     if (this.conns.size >= LIMITS.maxMembers && !this.conns.has(id)) return fail('full', 'Room is full.');
 

@@ -11,6 +11,8 @@ import { randomUUID } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import WebTorrent, { type Torrent, type TorrentFile } from 'webtorrent';
 import { isTorrentLink } from '@wp/shared';
+import { assertPublicLink, fetchPublic, guardArgs } from './link-guard.js';
+import { botCheckHint, ytdlpAuthArgs } from './ytdlp-auth.js';
 
 export type MediaState = 'uploading' | 'downloading' | 'queued' | 'converting' | 'done' | 'error';
 
@@ -65,6 +67,8 @@ export interface MediaOptions {
   /** yt-dlp binary, for hosting a video from a link (YouTube and most video sites) instead of a file */
   ytdlp: string;
   isHost(room: string, token: string | undefined): boolean;
+  /** Is this visitor asking for too many downloads? When true, it has already sent the answer. */
+  tooManyFetches(req: IncomingMessage, res: ServerResponse): boolean;
 }
 
 interface TrackInfo {
@@ -488,7 +492,8 @@ export function createMedia(opts: MediaOptions) {
    * POST /api/media/fetch?room=CODE   body {"url": "https://..."}   (header x-host-token)
    * Downloads the video with yt-dlp (best quality up to 1080p), then converts it exactly like an upload.
    * A torrent (magnet link or .torrent file) is downloaded with WebTorrent instead (see downloadTorrent).
-   * Only a room's host can ask for it (this is meant for a private server: yt-dlp and torrents fetch whatever they are given).
+   * Only a room's host can ask for it and only for public addresses (see link-guard.ts), though the trackers and
+   * peers named inside a torrent are contacted as they are.
    */
   function fetchUrl(req: IncomingMessage, res: ServerResponse, url: URL): void {
     if (!available) return reject(req, res, 501, { error: 'ffmpeg must be installed on the server for this.' });
@@ -503,7 +508,7 @@ export function createMedia(opts: MediaOptions) {
       raw += c;
       if (raw.length > 4096) req.destroy();
     });
-    req.on('end', () => {
+    const start = async (): Promise<void> => {
       let link = '';
       let audio = false;
       try {
@@ -518,6 +523,13 @@ export function createMedia(opts: MediaOptions) {
         return send(res, 400, { error: 'Paste a full http(s) link to a video, or a torrent link.' });
       }
       if (!torrent && !ytdlpAvailable()) return send(res, 501, { error: 'yt-dlp must be installed on the server for this.' });
+      if (!/^magnet:/i.test(link)) {
+        try {
+          await assertPublicLink(link);
+        } catch (e) {
+          return send(res, 400, { error: (e as Error).message });
+        }
+      }
       if (totalBytes() >= opts.maxTotalBytes) return send(res, 507, { error: 'The server is out of space for hosted videos. Try again later.' });
       // already fetched for this room (a preloaded next song, a replay, "previous"): hand back that copy at once
       const have = [...items.values()].find((i) => i.room === room && i.source === link && i.audio === audio && i.state !== 'error');
@@ -525,13 +537,19 @@ export function createMedia(opts: MediaOptions) {
         have.createdAt = Date.now(); // recently used: last in line to be dropped for space
         return send(res, 200, { id: have.id, reused: true });
       }
+      if (opts.tooManyFetches(req, res)) return;
       // a magnet link is unreadable as a name: a torrent shows "Torrent" until its real name is known (on metadata)
       const item = makeItem(room, torrent ? 'Torrent' : link.slice(0, 120), 'downloading', 0);
       item.source = link;
       item.audio = audio;
-      if (torrent) downloadTorrent(item, link);
+      if (torrent) void startTorrent(item, link);
       else download(item, link, audio);
       send(res, 200, { id: item.id });
+    };
+    req.on('end', () => {
+      start().catch(() => {
+        if (!res.headersSent) send(res, 500, { error: 'internal error' });
+      });
     });
   }
 
@@ -539,6 +557,8 @@ export function createMedia(opts: MediaOptions) {
   function download(item: Item, link: string, audio: boolean): void {
     const dir = dirOf(item.id);
     const args = [
+      ...ytdlpAuthArgs(),
+      ...guardArgs(),
       '--no-playlist', '--newline', '--no-colors', '--progress', '--no-simulate',
       ...(audio ? ['-f', 'bestaudio/best'] : ['-f', 'bv*[height<=1080]+ba/b[height<=1080]/b', '--merge-output-format', 'mkv']),
       '--max-filesize', String(opts.maxBytes),
@@ -579,7 +599,7 @@ export function createMedia(opts: MediaOptions) {
       if (!file) {
         const lines = errTail.split('\n').map((l) => l.trim()).filter(Boolean);
         item.state = 'error';
-        item.error = `yt-dlp could not get this video. ${lines.filter((l) => l.startsWith('ERROR')).pop() ?? lines.pop() ?? ''}`.trim();
+        item.error = botCheckHint(errTail) ?? `yt-dlp could not get this video. ${lines.filter((l) => l.startsWith('ERROR')).pop() ?? lines.pop() ?? ''}`.trim();
         return;
       }
       ready(item, join(dir, file));
@@ -609,7 +629,19 @@ export function createMedia(opts: MediaOptions) {
    * are skipped. Like yt-dlp, the finished file is converted afterwards, so playback starts once it is complete.
    * Nobody sharing it for 2 minutes is an error, so a dead torrent does not wait forever.
    */
-  function downloadTorrent(item: Item, link: string): void {
+  /** A .torrent file is downloaded here first, so its address (and any redirect) is checked; a magnet link needs no file. */
+  async function startTorrent(item: Item, link: string): Promise<void> {
+    if (/^magnet:/i.test(link)) return downloadTorrent(item, link);
+    try {
+      const file = await fetchPublic(link, 10 * 1024 * 1024);
+      if (items.has(item.id)) downloadTorrent(item, file); // unless it was removed meanwhile
+    } catch (e) {
+      item.state = 'error';
+      item.error = `That torrent link could not be read. ${(e as Error).message}`;
+    }
+  }
+
+  function downloadTorrent(item: Item, link: string | Buffer): void {
     const folder = join(dirOf(item.id), 'torrent');
     let torrent: Torrent;
     try {
@@ -747,8 +779,9 @@ export function createMedia(opts: MediaOptions) {
       name: item.name,
       error: item.error,
       // torrents: how many peers are connected, the download speed (bytes/s), and how fast ffmpeg converts
-      peers: item.peers,
-      rate: item.rate,
+      // only for torrents (a yt-dlp download has no peers to report)
+      peers: item.source && isTorrentLink(item.source) ? item.peers : null,
+      rate: item.source && isTorrentLink(item.source) ? item.rate : null,
       speed: item.ffSpeed,
     });
   }
