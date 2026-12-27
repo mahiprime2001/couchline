@@ -64,6 +64,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
       - run: pnpm build
+      - run: node scripts/setup-tools.mjs --yt-dlp-only # chat checks how a refused link is explained
       - name: Start the server
         run: |
           mkdir -p screenshots
