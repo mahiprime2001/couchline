@@ -16,9 +16,9 @@ const fmtRate = (bytesPerSec: number): string =>
   bytesPerSec >= 1024 * 1024 ? `${(bytesPerSec / (1024 * 1024)).toFixed(1)} MB/s` : `${Math.round(bytesPerSec / 1024)} KB/s`;
 
 /** "4 peers · 812 KB/s", or "looking for peers…" before the first one answers; the conversion speed while converting */
-const detailOf = (st: { state: string; progress: number; peers?: number; rate?: number; speed?: string | null }): string => {
+const detailOf = (st: { state: string; progress: number; peers?: number | null; rate?: number | null; speed?: string | null }): string => {
   const parts: string[] = [];
-  if (st.peers !== undefined) parts.push(st.peers === 0 && st.progress === 0 ? 'looking for peers…' : `${st.peers} peer${st.peers === 1 ? '' : 's'}`);
+  if (st.peers != null) parts.push(st.peers === 0 && st.progress === 0 ? 'looking for peers…' : `${st.peers} peer${st.peers === 1 ? '' : 's'}`);
   if (st.rate) parts.push(fmtRate(st.rate));
   if (st.state === 'converting' && st.speed) parts.push(`converting at ${st.speed}x`);
   return parts.join(' · ');
@@ -42,7 +42,9 @@ export function HostedUpload({ link, onLinkUsed }: Props) {
   const [media, setMedia] = useState<{ available: boolean; maxMB: number; ytdlp?: boolean } | null>(null);
   // auto: any YouTube link that starts playing in the room (approved suggestion, queue, pasted link) is
   // fetched with yt-dlp and the room switches to that hosted copy (quality + audio menus, no ads)
-  const [auto, setAuto] = useState(() => localStorage.getItem('wp-ytdlp-auto') !== '0');
+  // off by default: YouTube links play in YouTube's own player, which needs no login on the server. Turn it on to
+  // fetch a copy with yt-dlp instead (quality menu, no ads), which needs the server's YouTube login (see ytdlp-auth.ts)
+  const [auto, setAuto] = useState(() => localStorage.getItem('wp-ytdlp-auto') === '1');
   const autoUrl = useRef('');
   // music mode: fetch only the sound (a few MB, ready in seconds); everyone sees the cover instead of a picture
   const [music, setMusic] = useState(() => localStorage.getItem('wp-music') === '1');
@@ -93,8 +95,8 @@ export function HostedUpload({ link, onLinkUsed }: Props) {
           name?: string;
           duration?: number;
           error: string | null;
-          peers?: number;
-          rate?: number;
+          peers?: number | null;
+          rate?: number | null;
           speed?: string | null;
         };
         const shown = st.name || name; // yt-dlp reports the real title once it knows it

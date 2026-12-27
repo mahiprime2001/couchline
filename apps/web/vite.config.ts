@@ -21,7 +21,7 @@ export default defineConfig(({ mode }) => ({
       '/api': { target: `http://localhost:${apiPort}`, xfwd: true },
       '/media': `http://localhost:${apiPort}`, // hosted (converted) videos
       '/chat-image': `http://localhost:${apiPort}`, // pictures shared in chat
-      '/ws': { target: `ws://localhost:${apiPort}`, ws: true },
+      '/ws': { target: `ws://localhost:${apiPort}`, ws: true, xfwd: true },
     },
   },
 }));

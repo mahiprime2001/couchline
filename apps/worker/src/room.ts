@@ -1,4 +1,4 @@
-import { RoomCore, type WebSocketLike } from '@wp/room';
+import { RoomCore, visitorKey, type WebSocketLike } from '@wp/room';
 import type { Env } from './env';
 
 /** Cloudflare Durable Object: one per room code. A thin wrapper; the room logic lives in @wp/room. */
@@ -28,7 +28,7 @@ export class Room implements DurableObject {
         /* already closed */
       }
     });
-    this.core.attach(server as unknown as WebSocketLike);
+    this.core.attach(server as unknown as WebSocketLike, visitorKey(req.headers.get('cf-connecting-ip') ?? ''));
     return new Response(null, { status: 101, webSocket: client });
   }
 

@@ -7,6 +7,7 @@ import { Controls, SubtitleOverlay, TapControls, useWake } from './Controls';
 import { SettingsMenu } from './SettingsMenu';
 import { useMediaSession, usePlayerShortcuts } from '../lib/shortcuts';
 import { youtubeIdOf } from '../lib/ytlists';
+import { TALKING_VOLUME, useTalking } from '../lib/talking';
 import { useLinkStatus } from '../lib/linkStatus';
 
 interface Props {
@@ -53,6 +54,7 @@ function LinkInner({ onFullscreen }: Props) {
   const [playingLocal, setPlayingLocal] = useState(false);
   const [needTap, setNeedTap] = useState(false);
   const [volume, setVolume] = useState(() => Number(localStorage.getItem('wp-volume') ?? 80));
+  const talking = useTalking();
   const [cues, setCues] = useState<Cue[] | null>(null);
   // hosted (HLS) videos: qualities, audio tracks, subtitle files, title. Empty for YouTube and plain files.
   const hlsRef = useRef<any>(null);
@@ -242,9 +244,9 @@ function LinkInner({ onFullscreen }: Props) {
   }, []);
 
   useEffect(() => {
-    apiRef.current?.setVolume(volume);
+    apiRef.current?.setVolume(volume * (talking ? TALKING_VOLUME : 1));
     localStorage.setItem('wp-volume', String(volume));
-  }, [volume, ready]);
+  }, [volume, ready, talking]);
 
   // the sync loop
   useEffect(() => {

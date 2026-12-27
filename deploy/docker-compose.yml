@@ -9,6 +9,8 @@ services:
     restart: unless-stopped
     environment:
       MEDIA_DIR: /data/media
+      # only Caddy can reach this server, so it can be believed about each visitor's address (needed for rate limits)
+      TRUST_PROXY: '1'
       # optional: GIF search in chat (a free key from GIPHY or Tenor)
       GIPHY_KEY: ${GIPHY_KEY:-}
       TENOR_KEY: ${TENOR_KEY:-}

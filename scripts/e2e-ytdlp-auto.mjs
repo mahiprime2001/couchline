@@ -37,7 +37,8 @@ for (const nick of ['Extra1', 'Extra2']) {
 }
 
 await host.waitForSelector('text=Auto yt-dlp for YouTube', { timeout: 10000 });
-check('auto yt-dlp is on by default for the host', await host.isChecked('label:has-text("Auto yt-dlp") input'));
+check('auto yt-dlp is off by default for the host', !(await host.isChecked('label:has-text("Auto yt-dlp") input')));
+await host.check('label:has-text("Auto yt-dlp") input');
 check('viewers do not get the toggle', (await viewer.locator('text=Auto yt-dlp for YouTube').count()) === 0);
 
 // the viewer suggests, the host plays the suggestion

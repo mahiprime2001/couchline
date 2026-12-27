@@ -103,24 +103,26 @@ input, select, textarea {
 .stage { position: relative; flex-shrink: 0; background: #000; border-radius: var(--radius); overflow: hidden; border: 1px solid var(--line); }
 /* Fullscreen: the video fills the whole screen and the controls float over its bottom edge,
    fading away after a few seconds without movement (the .idle class is set by RoomPage). */
-.stage:fullscreen { border-radius: 0; border: 0; display: block; background: #000; }
-.stage:fullscreen .stage-inner { position: relative; height: 100%; }
-.stage:fullscreen .video-area { aspect-ratio: auto; max-height: none; height: 100%; }
-.stage:fullscreen .controls {
+.stage:is(:fullscreen, .pseudo-fs) { border-radius: 0; border: 0; display: block; background: #000; }
+.stage:is(:fullscreen, .pseudo-fs) .stage-inner { position: relative; height: 100%; }
+.stage:is(:fullscreen, .pseudo-fs) .video-area { aspect-ratio: auto; max-height: none; height: 100%; }
+.stage:is(:fullscreen, .pseudo-fs) .controls {
   position: absolute; left: 0; right: 0; bottom: 0; z-index: 6; padding: 36px 16px 14px; color: #fff;
   --text: #fff; --muted: #d0d3de; --line: rgba(255, 255, 255, 0.28);
   background: linear-gradient(to top, rgba(0, 0, 0, 0.9), rgba(0, 0, 0, 0)); transition: opacity 0.25s;
 }
 /* the controls bar is forced to light text over the dark gradient, so the pop-up menu inside it
    gets its own dark colours (otherwise it is pale text on a white panel in the light theme) */
-.stage:fullscreen .settings-menu {
+.stage:is(:fullscreen, .pseudo-fs) .settings-menu {
   --panel: #171922; --panel-2: #262a37; --line: #343949; --text: #e8e9ef; --muted: #a3a8bb;
   background: #171922; color: #e8e9ef;
 }
-.stage:fullscreen.idle .controls { opacity: 0; pointer-events: none; }
-.stage:fullscreen.idle { cursor: none; }
-.stage:fullscreen .subtitle { bottom: 16%; }
-.stage:fullscreen .host-paused { top: 24px; }
+.stage:is(:fullscreen, .pseudo-fs).idle .controls { opacity: 0; pointer-events: none; }
+.stage:is(:fullscreen, .pseudo-fs).idle { cursor: none; }
+.stage:is(:fullscreen, .pseudo-fs) .subtitle { bottom: 16%; }
+.stage:is(:fullscreen, .pseudo-fs) .host-paused { top: 24px; }
+/* phones that cannot go fullscreen: the player covers the screen (see RoomPage.fullscreen) */
+.stage.pseudo-fs { position: fixed; inset: 0; z-index: 1000; width: 100vw; height: 100dvh; }
 .stage-inner { display: block; }
 /* keep the whole player (video + controls) inside the window; the video letterboxes if it has to */
 .video-area { position: relative; aspect-ratio: 16 / 9; max-height: max(260px, calc(100vh - 310px)); width: 100%; background: #000; }
@@ -161,6 +163,24 @@ input, select, textarea {
 .floater { position: absolute; bottom: 70px; font-size: 32px; animation: floatUp 3s ease-out forwards; }
 @keyframes floatUp { from { transform: translateY(0) scale(0.8); opacity: 1; } to { transform: translateY(-260px) scale(1.3); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .floater { animation: none; opacity: 0; } }
+
+/* fullscreen: video chat in a column at the top right, and the latest chat messages floating bottom left.
+   Both sit in the margins of the picture and never take clicks away from the controls. */
+.fs-calls { position: absolute; top: 16px; right: 16px; z-index: 5; width: clamp(130px, 15vw, 220px); max-height: calc(100% - 120px); overflow: hidden; pointer-events: none; }
+.fs-calls .call-grid { grid-template-columns: 1fr; gap: 8px; }
+.chat-floats { position: absolute; left: 16px; bottom: 120px; z-index: 5; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; max-width: min(420px, 40%); pointer-events: none; }
+.chat-float { display: flex; align-items: center; gap: 8px; max-width: 100%; padding: 5px 12px 5px 5px; border-radius: 999px; background: rgba(0, 0, 0, 0.62); color: #fff; font-size: 14px; line-height: 1.3; animation: chatIn 0.25s ease-out; }
+.chat-avatar { width: 30px; height: 30px; flex: none; border-radius: 50%; display: grid; place-items: center; font-size: 14px; font-weight: 700; color: #fff; }
+.chat-float-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-float-text b { margin-right: 4px; }
+@keyframes chatIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@media (prefers-reduced-motion: reduce) { .chat-float { animation: none; } }
+/* the video's title along the top, as on YouTube; the little chat box along the bottom left */
+.fs-title { position: absolute; top: 0; left: 0; right: 0; z-index: 5; padding: 14px 18px 36px; background: linear-gradient(rgba(0, 0, 0, 0.7), transparent); color: #fff; font-size: 18px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; transition: opacity 0.3s; }
+.fs-chat { position: absolute; left: 16px; bottom: 70px; z-index: 6; width: min(360px, 40%); pointer-events: auto; transition: opacity 0.3s; }
+.fs-chat input { width: 100%; padding: 8px 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(0, 0, 0, 0.6); color: #fff; font: inherit; font-size: 14px; }
+.fs-chat input:focus { outline: none; border-color: rgba(255, 255, 255, 0.6); }
+.stage:is(:fullscreen, .pseudo-fs).idle .fs-title, .stage:is(:fullscreen, .pseudo-fs).idle .fs-chat { opacity: 0; pointer-events: none; }
 
 .below { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .reaction-bar { display: flex; gap: 4px; }
@@ -296,7 +316,7 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
 .watch-switch { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 4; display: flex; padding: 3px; gap: 2px; border-radius: 999px; background: rgba(0, 0, 0, 0.6); backdrop-filter: blur(6px); }
 .watch-switch button { border: 0; background: none; color: rgba(255, 255, 255, 0.8); border-radius: 999px; padding: 7px 13px; min-height: 34px; font-size: 13px; }
 .watch-switch button.on { background: #fff; color: #111; }
-.stage:fullscreen.idle .watch-switch { opacity: 0; pointer-events: none; }
+.stage:is(:fullscreen, .pseudo-fs).idle .watch-switch { opacity: 0; pointer-events: none; }
 
 .role-tag { margin-left: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--accent-2); }
 
@@ -443,9 +463,8 @@ kbd { background: var(--panel-2); border: 1px solid var(--line); border-bottom-w
   .side { min-height: 440px; border-radius: 10px; }
   .topbar { gap: 8px; padding: 8px 12px; min-height: 52px; }
   .vol input { width: 56px; }
-  /* video chat: one swipeable row instead of a grid that pushes the chat off screen */
-  .call-grid { grid-auto-flow: column; grid-auto-columns: 46vw; grid-template-columns: none; overflow-x: auto; scroll-snap-type: x proximity; padding-bottom: 2px; }
-  .call-tile { scroll-snap-align: start; }
+  /* video chat: every camera visible at once, two to a row, so nobody is cut off at the edge of the screen */
+  .call-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* the player runs edge to edge on a phone */
   .stage { border-radius: 10px; }
   .below { flex-direction: column; align-items: stretch; gap: 8px; }

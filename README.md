@@ -47,6 +47,8 @@ The host can press **☁️ Upload & host (any format)** in the room. The file g
 - **Needs the Node backend.** ffmpeg + ffprobe come with `pnpm install` (see above). The Cloudflare Worker backend cannot run ffmpeg, so there the button is disabled with an explanation.
 - **Fast when it can be:** H.264 video is copied, not re-encoded, and sound is always converted to AAC (this is what fixes AC3/DTS files). Other video (HEVC, AV1, old codecs) is re-encoded to H.264, which depends on the server's CPU.
 - **Not stored for long:** files live in `apps/server/.media`, are deleted when the room closes, after `MEDIA_TTL_HOURS` (default 6), when a room has more than its 8 most recent videos (`MEDIA_PER_ROOM`), and on every server restart.
+- **Links only reach public addresses.** yt-dlp and `.torrent` downloads refuse private ones (your router, other services on the server), including through a redirect. Set `ALLOW_PRIVATE_LINKS=1` to play videos from another device on your own network. The trackers and peers named inside a torrent are not filtered.
+- **Request limits, per visitor:** 40 YouTube searches or link checks a minute, 40 video downloads in 10 minutes, 60 GIF searches a minute, and 10 wrong room passwords in 5 minutes. At most 4 YouTube lookups run at once. Everyone behind one home router counts as one visitor. If the server sits behind a proxy on another machine or container, set `TRUST_PROXY=1` (the Docker setup does), or all visitors share one allowance; never set it on a server people reach directly.
 - **Limits (environment variables):** `MAX_UPLOAD_MB` (default 4096), `MAX_MEDIA_GB` total (default 20), one conversion at a time.
 - **Several qualities and audio tracks.** A source taller than 360p is converted into 1080/720/480/360p (only the ones at or below its own size), and every audio track in the file becomes a selectable track, named from the file's own tags (for example "English", "Hindi commentary"). Text subtitles are extracted as WebVTT. Set `MEDIA_QUALITIES=original` to keep one quality only, which is much cheaper for a weak server (several qualities means several video encodes at once).
 - **Player menu (⚙️):** quality (Auto or a fixed size), audio track, subtitles, and playback speed for viewers. Speed puts a viewer on their own timeline; "Go live" brings them back.
@@ -68,6 +70,8 @@ pnpm typecheck
 pnpm smoke        # WebSocket protocol checks; needs `pnpm dev` running
 pnpm smoke:voice  # voice, camera and host-stream relay checks (binary frames); needs `pnpm dev` running
 pnpm e2e          # real Chrome: link mode + host-stream mode; needs `pnpm dev` and Chrome/Edge installed
+pnpm e2e:fullscreen  # real Chrome: chat and cameras over a fullscreen picture, quieter video while someone talks
+pnpm smoke:limits # request limits, password guessing and private links; starts its own server
 pnpm e2e:voice    # real Chrome with a fake mic/camera: listening, speaking outline, mute badges, reconnecting
 ```
 
@@ -75,8 +79,8 @@ pnpm e2e:voice    # real Chrome with a fake mic/camera: listening, speaking outl
 
 | Mode | Host leaves | Room closes |
 |---|---|---|
-| Link | Host rights pass to the longest-present member; the original host can reclaim | 5 min after the room is empty |
-| Stream | Stream pauses ("host away"), viewers keep what they buffered; the host can resume from the saved position | 20 min after the room is empty |
+| Link | Host rights pass to the longest-present member; the original host can reclaim | 1 min after the room is empty |
+| Stream | Stream pauses ("host away"), viewers keep what they buffered; the host can resume from the saved position | 1 min after the room is empty |
 
 ## Limits (by design)
 

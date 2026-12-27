@@ -10,7 +10,7 @@ const MUTED_TITLE: Record<Exclude<Muted, null>, string> = {
 };
 
 /** Camera tiles for everyone in voice, shown under the player. Renders nothing until someone is in voice. */
-export function CallGrid() {
+export function CallGrid({ speakingFirst = false }: { speakingFirst?: boolean }) {
   const inVoice = useCall((s) => s.inVoice);
   const camera = useCall((s) => s.camera);
   const remote = useCall((s) => s.remote);
@@ -20,32 +20,61 @@ export function CallGrid() {
   const me = useRoom((s) => s.me);
   const members = useRoom((s) => s.members);
   const others = members.filter((m) => m.voice && m.id !== me?.id);
+
+  // Leaving the app (phones): one camera floats over the other apps, like Telegram and WhatsApp calls. The browser
+  // only floats a single video, so it is the speaking person's camera when someone talks, otherwise the first one.
+  useEffect(() => {
+    if (speakingFirst) return; // the copy inside fullscreen never floats
+    const onVisibility = () => {
+      if (!document.hidden) {
+        if (document.pictureInPictureElement) void document.exitPictureInPicture().catch(() => undefined);
+        return;
+      }
+      const v =
+        document.querySelector<HTMLVideoElement>('.call-tile.speaking.live video') ?? document.querySelector<HTMLVideoElement>('.call-tile.live video');
+      if (!v || document.pictureInPictureElement || !document.pictureInPictureEnabled) return;
+      void v.requestPictureInPicture().catch(() => undefined); // some browsers refuse without a tap: then it simply stays
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => document.removeEventListener('visibilitychange', onVisibility);
+  }, [speakingFirst]);
+
   if (!inVoice && others.length === 0) return null;
 
   const mutedOf = (id: string | undefined, byOrganizer: boolean | undefined): Muted =>
     byOrganizer ? 'organizer' : id && micOff[id] ? 'self' : null;
 
+  const tiles = [
+    ...(inVoice
+      ? [
+          {
+            key: 'me',
+            name: `${me?.nick ?? 'You'} (you)`,
+            track: camera,
+            sending: camera !== null,
+            mine: true,
+            muted: mutedOf(me?.id, me?.muted),
+            speaking: !!me && !!speaking[me.id],
+          },
+        ]
+      : []),
+    ...others.map((m) => ({
+      key: m.id,
+      name: m.nick,
+      track: remote[m.id] ?? null,
+      sending: !!remoteCam[m.id],
+      mine: false,
+      muted: mutedOf(m.id, m.muted),
+      speaking: !!speaking[m.id],
+    })),
+  ];
+  // in fullscreen, whoever is talking moves to the top of the column
+  if (speakingFirst) tiles.sort((a, b) => Number(b.speaking) - Number(a.speaking));
+
   return (
     <div className="call-grid">
-      {inVoice && (
-        <Tile
-          name={`${me?.nick ?? 'You'} (you)`}
-          track={camera}
-          sending={camera !== null}
-          mine
-          muted={mutedOf(me?.id, me?.muted)}
-          speaking={!!me && !!speaking[me.id]}
-        />
-      )}
-      {others.map((m) => (
-        <Tile
-          key={m.id}
-          name={m.nick}
-          track={remote[m.id] ?? null}
-          sending={!!remoteCam[m.id]}
-          muted={mutedOf(m.id, m.muted)}
-          speaking={!!speaking[m.id]}
-        />
+      {tiles.map(({ key, ...t }) => (
+        <Tile key={key} {...t} />
       ))}
     </div>
   );
@@ -77,6 +106,8 @@ function Tile({
       return;
     }
     v.srcObject = new MediaStream([track]);
+    // the browser may float this camera on its own when the app goes to the background (see CallGrid)
+    v.setAttribute('autopictureinpicture', '');
     // the camera's on/off state arrives as a message (sending), so the track only needs to be running here.
     // The events are the fast path; re-reading the state twice a second catches any change they miss.
     const sync = () => setLive(track.readyState === 'live');
