@@ -35,7 +35,7 @@ export function Landing({ navigate }: { navigate: (p: string) => void }) {
     <div className="landing">
       <div className="hero">
         <b className="logo">▶ Couchline</b>
-        <h1>Watch together. Nothing stored.</h1>
+        <h1>Watch together. Nothing kept.</h1>
         <p className="lead">
           Share YouTube links in sync, or stream a video straight from your own computer. No accounts, no uploads, and the room (chat included) vanishes
           when everyone leaves.

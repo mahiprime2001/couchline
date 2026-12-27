@@ -53,7 +53,12 @@ interface Item {
 /** the video and audio files a torrent may hold: only one of them is downloaded */
 const MEDIA_FILE = /\.(mp4|mkv|webm|mov|m4v|avi|flv|wmv|ts|m2ts|mp3|m4a|aac|flac|ogg|opus|wav)$/i;
 
+/** A finished video, as written down for a restart. Its files stay in its own folder. */
+export type SavedMedia = Pick<Item, 'id' | 'room' | 'name' | 'bytes' | 'duration' | 'createdAt' | 'entry' | 'expectedVariants' | 'source' | 'audio'>;
+
 export interface MediaOptions {
+  /** finished videos from before a restart, for the rooms that are open again */
+  saved: SavedMedia[];
   dir: string;
   ffmpeg: string;
   ffprobe: string;
@@ -128,10 +133,11 @@ export function createMedia(opts: MediaOptions) {
   const queue: string[] = [];
   let running = false;
 
-  // nothing survives a restart, by design. Empty the folder rather than delete it: it can be a mounted volume (in
-  // Docker, for one), which cannot be removed.
+  // Only finished videos of rooms that are open again survive a restart. The rest is deleted one by one: the folder
+  // itself can be a mounted volume (in Docker, for one), which cannot be removed.
   mkdirSync(opts.dir, { recursive: true });
-  for (const name of readdirSync(opts.dir)) rmSync(join(opts.dir, name), { recursive: true, force: true });
+  const keep = new Set(opts.saved.map((s) => s.id));
+  for (const name of readdirSync(opts.dir)) if (!keep.has(name)) rmSync(join(opts.dir, name), { recursive: true, force: true });
   const probeBin = spawnSync(opts.ffmpeg, ['-version'], { timeout: 10_000 });
   const available = !probeBin.error && probeBin.status === 0;
   // yt-dlp (Python) can take several seconds to answer, more while the computer is busy starting things. A
@@ -447,6 +453,23 @@ export function createMedia(opts: MediaOptions) {
   }
 
   /** A new hosted video for a room, making room for it by dropping that room's oldest one if needed. */
+  for (const s of opts.saved) {
+    const item: Item = { ...s, state: 'done', error: null, progress: 1, proc: null, lists: new Map(), timer: null, cancel: null, peers: 0, rate: 0, ffSpeed: null };
+    refreshLists(item);
+    if (item.lists.has(item.entry)) items.set(item.id, item);
+    else rmSync(dirOf(item.id), { recursive: true, force: true }); // its files are gone or incomplete
+  }
+
+  const save = (): SavedMedia[] =>
+    [...items.values()]
+      .filter((i) => i.state === 'done')
+      .map(({ id, room, name, bytes, duration, createdAt, entry, expectedVariants, source, audio }) => ({ id, room, name, bytes, duration, createdAt, entry, expectedVariants, source, audio }));
+
+  /** Stops the running downloads and conversions, or they would go on without the server and hold on to their files. */
+  function stop(): void {
+    for (const i of items.values()) i.proc?.kill('SIGKILL');
+  }
+
   function makeItem(room: string, name: string, state: MediaState, bytes: number): Item {
     const mine = [...items.values()].filter((i) => i.room === room).sort((a, b) => a.createdAt - b.createdAt);
     while (mine.length >= opts.perRoom) remove(mine.shift()!.id);
@@ -849,5 +872,5 @@ export function createMedia(opts: MediaOptions) {
     for (const [id, item] of items) if (now - item.createdAt > opts.ttlMs) remove(id);
   }, 5 * 60_000).unref();
 
-  return { available: () => available, ytdlpAvailable, maxBytes: opts.maxBytes, upload, fetchUrl, status, serve, cleanupRoom };
+  return { available: () => available, ytdlpAvailable, maxBytes: opts.maxBytes, upload, fetchUrl, status, serve, cleanupRoom, save, stop, has: (id: string) => items.has(id) };
 }

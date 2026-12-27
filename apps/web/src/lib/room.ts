@@ -98,6 +98,8 @@ export function getSessionId(): string {
 export const getNick = (): string => localStorage.getItem('wp-nick') ?? '';
 export const setNick = (n: string): void => localStorage.setItem('wp-nick', n);
 const hostKey = (code: string) => `wp-host-${code}`;
+/** our private key for getting our role back after a server restart */
+const resumeKey = (code: string) => `wp-resume-${code}`;
 
 export const serverNow = (): number => Date.now() + useRoom.getState().serverOffset;
 
@@ -311,6 +313,7 @@ function open(): void {
         create: o.create || undefined,
         hostToken: localStorage.getItem(hostKey(o.code)) ?? undefined,
         password: o.password,
+        resume: sessionStorage.getItem(resumeKey(o.code)) ?? undefined,
       }),
     );
   };
@@ -330,7 +333,8 @@ function open(): void {
     if (intentional || ws !== sock) return;
     const st = useRoom.getState().status;
     if (st === 'error' || st === 'kicked') return;
-    if (attempts >= 8) {
+    if (attempts >= 16) {
+      // about two minutes: as long as a restarted server keeps the room waiting
       useRoom.setState({ status: 'error', error: 'Connection lost.', errorCode: 'lost' });
       return;
     }
@@ -348,8 +352,12 @@ function handle(msg: ServerMsg): void {
       if (opts) {
         opts.create = false;
         if (msg.hostToken) localStorage.setItem(hostKey(opts.code), msg.hostToken);
+        sessionStorage.setItem(resumeKey(opts.code), msg.resume);
       }
       const r = msg.room;
+      // reconnecting: keep the chat we already have (after a restart the server no longer knows it)
+      const have = new Set(r.chat.map((m) => m.id));
+      const chat = [...useRoom.getState().chat.filter((m) => !have.has(m.id)), ...r.chat].sort((a, b) => a.at - b.at).slice(-200);
       set({
         status: 'joined',
         error: null,
@@ -366,7 +374,7 @@ function handle(msg: ServerMsg): void {
         locked: r.locked,
         hasPassword: r.hasPassword,
         repeat: r.repeat ?? 'off',
-        chat: r.chat,
+        chat,
       });
       return;
     }

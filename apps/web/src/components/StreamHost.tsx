@@ -106,6 +106,20 @@ export function StreamHost({ pickSignal = 0, screenSignal = 0 }: { pickSignal?: 
     setStats([]);
   };
 
+  // Our connection dropped (or the server restarted) and came back while we were streaming: the room thinks the stream
+  // stopped, so announce it again. The viewers then ask for it by themselves.
+  const connected = useRoom((s) => s.status === 'joined');
+  const infoRef = useRef<StartInfo | null>(null);
+  useEffect(() => {
+    const room = useRoom.getState();
+    const info = infoRef.current;
+    if (!connected || !live || !info || room.sync.mode !== 'stream' || room.stream.live) return;
+    const v = videoRef.current;
+    const position = info.source === 'file' && v ? v.currentTime : 0;
+    send({ t: 'streamStart', ...info, position });
+    if (info.source === 'file' && v?.paused) send({ t: 'control', action: 'pause', position });
+  }, [connected, live]);
+
   // leaving the page (or the room switching to a link) ends the stream
   useEffect(() => cleanup, []);
 
@@ -152,6 +166,7 @@ export function StreamHost({ pickSignal = 0, screenSignal = 0 }: { pickSignal?: 
     rtcRef.current = rtc;
     rtc.setStream(ms, bitrate);
     void iceServers().then((ice) => rtc.setIceServers(ice));
+    infoRef.current = info;
     send({ t: 'streamStart', ...info });
     setLive(true);
     setNotice(!hasAudio ? (info.source === 'file' ? NO_AUDIO : NO_AUDIO_SCREEN) : null);

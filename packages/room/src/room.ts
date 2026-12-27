@@ -38,9 +38,37 @@ export interface RoomHooks {
   clearAlarm(): void;
 }
 
+/** Someone who was in the room before a restart. */
+interface SavedMember {
+  id: string;
+  role: Member['role'];
+  muted: boolean;
+  joinedAt: number;
+  /** only their own browser knows this. Member ids are visible to everyone in the room, so an id alone proves nothing */
+  resume: string;
+}
+
+/** A room as written down for a restart (see RoomCore.save). There is no chat in it. */
+export interface SavedRoom {
+  code: string;
+  hostToken: string;
+  password: string;
+  locked: boolean;
+  repeat: RepeatMode;
+  members: SavedMember[];
+  known: string[];
+  banned: string[];
+  sync: SyncState;
+  stream: StreamInfo;
+  queue: QueueItem[];
+  history: QueueItem[];
+  poll: Poll | null;
+}
+
 interface Conn {
   ws: WebSocketLike;
   member: Member;
+  resume: string;
   joinedAt: number;
   chatTimes: number[];
   msgTimes: number[];
@@ -72,7 +100,7 @@ const emptyStream = (): StreamInfo => ({
 
 /**
  * One room. All state is in memory: when the room is empty for the grace period the alarm
- * wipes it, and nothing is ever written to disk. Runtime-agnostic: wrapped by a Cloudflare
+ * wipes it. The host runtime may `save` a room and `restore` it after a restart. Runtime-agnostic: wrapped by a Cloudflare
  * Durable Object (apps/worker) or a plain Node server (apps/server).
  */
 export class RoomCore {
@@ -89,6 +117,9 @@ export class RoomCore {
   private streamSlow = new Map<string, number>();
   private known = new Set<string>();
   private banned = new Set<string>();
+  /** after a restart: the people who have not reconnected yet */
+  private returning = new Map<string, SavedMember>();
+  private hostWait: ReturnType<typeof setTimeout> | undefined;
   /** when each visitor (by address) recently got the room password wrong, so it cannot be guessed by trying many */
   private wrongPasswords = new Map<string, number[]>();
   private sync = emptySync();
@@ -120,6 +151,59 @@ export class RoomCore {
     return this.created && !!token && token === this.hostToken;
   }
 
+  /** Everything needed to open this room again after a restart, or null when there is no room. */
+  save(): SavedRoom | null {
+    if (!this.created) return null;
+    const here = [...this.conns.values()].map((c) => ({ id: c.member.id, role: c.member.role, muted: c.member.muted, joinedAt: c.joinedAt, resume: c.resume }));
+    return {
+      code: this.code,
+      hostToken: this.hostToken,
+      password: this.password,
+      locked: this.locked,
+      repeat: this.repeat,
+      members: [...here, ...this.returning.values()],
+      known: [...this.known],
+      banned: [...this.banned],
+      sync: this.sync,
+      stream: { ...this.stream, live: false }, // it comes from the host's browser, which has to reconnect first
+      queue: this.queue,
+      history: this.history,
+      poll: this.poll,
+    };
+  }
+
+  /**
+   * Open a saved room again. Its people reconnect by themselves; if nobody does, it is wiped like any empty room.
+   * `playable` says whether a link still works: a video the server was still converting is gone after a restart.
+   */
+  restore(s: SavedRoom, playable: (url: string) => boolean): void {
+    this.created = true;
+    this.code = s.code;
+    this.hostToken = s.hostToken;
+    this.password = s.password;
+    this.locked = s.locked;
+    this.repeat = s.repeat;
+    this.known = new Set(s.known);
+    this.banned = new Set(s.banned);
+    this.returning = new Map(s.members.map((m) => [m.id, m]));
+    this.sync = s.sync;
+    this.stream = s.stream;
+    this.queue = s.queue.filter((q) => playable(q.url));
+    this.history = s.history.filter((q) => playable(q.url));
+    this.poll = s.poll;
+    if (this.sync.mode === 'link' && !playable(this.sync.url)) {
+      const from = this.nowItem(); // the page or YouTube video the copy was made from, if any
+      if (from && from.url !== this.sync.url) {
+        const site = from.kind === 'site'; // the host's page fetches it again, and it starts from the beginning
+        this.sync = { ...this.sync, url: from.url, kind: from.kind, ...(site ? { position: 0, updatedAt: Date.now() } : {}) };
+      } else {
+        this.sync = emptySync();
+        this.pushChat(sysMsg('The server restarted before this video was fully converted. Please upload it again.'));
+      }
+    }
+    this.hooks.setAlarm(LIMITS.graceRestartMs);
+  }
+
   private reset(): void {
     this.created = false;
     this.hostToken = '';
@@ -129,6 +213,9 @@ export class RoomCore {
     this.conns.clear();
     this.known.clear();
     this.banned.clear();
+    this.returning.clear();
+    if (this.hostWait) clearTimeout(this.hostWait);
+    this.hostWait = undefined;
     this.wrongPasswords.clear();
     this.sync = emptySync();
     this.stream = emptyStream();
@@ -417,6 +504,8 @@ export class RoomCore {
     const isHostToken = !createdNow && !!msg.hostToken && msg.hostToken === this.hostToken;
     const isHost = createdNow || isHostToken;
     const wasKnown = this.known.has(id);
+    const back = this.returning.get(id);
+    const backRole = back && msg.resume === back.resume ? back.role : 'viewer';
 
     if (!isHost && !wasKnown) {
       if (this.locked) return fail('locked', 'This room is locked.');
@@ -451,17 +540,23 @@ export class RoomCore {
       if (current && current.member.id !== id) current.member.role = 'mod';
     }
 
+    let role: Member['role'] = 'viewer';
+    if (isHost) role = 'host';
+    else if (old?.member.role === 'mod' || backRole === 'mod') role = 'mod';
+    else if (backRole === 'host') role = this.hostConn() ? 'mod' : 'host'; // was handed the controls before the restart
+
     const nick = filterText(msg.nick).slice(0, 24);
     const conn: Conn = {
       ws,
+      resume: crypto.randomUUID(),
       member: {
         id,
         nick,
-        role: isHost ? 'host' : old?.member.role === 'mod' ? 'mod' : 'viewer',
-        muted: old?.member.muted ?? false,
+        role,
+        muted: old?.member.muted ?? back?.muted ?? false,
         voice: false,
       },
-      joinedAt: old?.joinedAt ?? Date.now(),
+      joinedAt: old?.joinedAt ?? back?.joinedAt ?? Date.now(),
       chatTimes: [],
       msgTimes: [],
       lastTyping: 0,
@@ -471,17 +566,20 @@ export class RoomCore {
     };
     this.conns.set(id, conn);
     this.known.add(id);
+    if (this.returning.size && !this.hostWait) this.hostWait = setTimeout(() => this.passHostOn(), LIMITS.hostWaitMs);
+    this.returning.delete(id);
     this.hooks.clearAlarm();
 
     this.sendTo(ws, {
       t: 'welcome',
       you: { ...conn.member },
       hostToken: createdNow ? this.hostToken : undefined,
+      resume: conn.resume,
       serverTime: Date.now(),
       room: this.snapshot(),
     });
     this.broadcastMembers();
-    if (!old) this.systemChat(`${nick} joined`);
+    if (!old && !back) this.systemChat(`${nick} joined`);
     if (isHost && !createdNow && this.sync.mode === 'stream' && !this.stream.live) {
       this.systemChat('Host is back. They can resume the stream.');
     }
@@ -501,12 +599,7 @@ export class RoomCore {
           this.systemChat('Host disconnected. Waiting for them to return…');
         }
       } else {
-        // link rooms do not need the host: pass the controls to the longest-present member
-        const next = [...this.conns.values()].sort((a, b) => a.joinedAt - b.joinedAt)[0];
-        if (next) {
-          next.member.role = 'host';
-          this.systemChat(`${next.member.nick} is now the host`);
-        }
+        this.passHostOn();
       }
     }
     this.broadcastMembers();
@@ -515,6 +608,16 @@ export class RoomCore {
       const grace = this.sync.mode === 'stream' ? LIMITS.graceStreamMs : LIMITS.graceLinkMs;
       this.hooks.setAlarm(grace);
     }
+  }
+
+  /** Link rooms do not need the host: without one, the longest-present member gets the controls. */
+  private passHostOn(): void {
+    if (this.hostConn() || this.sync.mode === 'stream') return;
+    const next = [...this.conns.values()].sort((a, b) => a.joinedAt - b.joinedAt)[0];
+    if (!next) return;
+    next.member.role = 'host';
+    this.systemChat(`${next.member.nick} is now the host`);
+    this.broadcastMembers();
   }
 
   // ---------------------------------------------------------------- messages

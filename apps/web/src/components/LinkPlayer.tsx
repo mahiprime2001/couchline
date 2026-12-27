@@ -107,6 +107,18 @@ function LinkInner({ onFullscreen }: Props) {
     }
   }, []);
 
+  // The video ended while we were disconnected: the server never heard it, and would wait forever. Only the host says
+  // it again, or everyone reconnecting after a restart would each skip a video.
+  const connected = useRoom((s) => s.status === 'joined');
+  const amHost = useRoom((s) => s.me?.role === 'host');
+  useEffect(() => {
+    if (!connected || !amHost || !endedSent.current) return;
+    if (syncRef.current.playing && apiRef.current?.ended()) {
+      endedSent.current = false;
+      onEnded();
+    }
+  }, [connected, amHost, onEnded]);
+
   // create the underlying player once
   useEffect(() => {
     let dead = false;

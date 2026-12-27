@@ -1,6 +1,6 @@
 // Node backend: the same rooms as the Cloudflare Worker, in one plain process.
 //   pnpm dev            (web + this server)      pnpm start   (after `pnpm build`, serves the web app too)
-// Rooms live in memory only. Restarting this process closes every room, nothing is written to disk.
+// Rooms live in memory. A small file lets them survive a restart of this process (see state.ts).
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
@@ -14,6 +14,7 @@ import { RoomCore, iceServers, makeCode, type WebSocketLike } from '@wp/room';
 import { createMedia } from './media.js';
 import { createYt, type YtList } from './yt.js';
 import { createRateLimit, visitorOf } from './limits.js';
+import { keepState, loadState } from './state.js';
 import { assertPublicLink, startLinkGuard } from './link-guard.js';
 
 const PORT = Number(process.env.PORT ?? 8787);
@@ -110,8 +111,14 @@ function limited(req: IncomingMessage, res: ServerResponse, limit: (visitor: str
 // yt-dlp only reaches public addresses (see link-guard.ts)
 await startLinkGuard();
 
+// the rooms that were open before a restart (one file per port, so two servers on one computer do not mix)
+const STATE_DIR = process.env.STATE_DIR ?? resolve(fileURLToPath(new URL('../.state', import.meta.url)));
+const STATE_FILE = process.env.KEEP_ROOMS === '0' ? null : join(STATE_DIR, `rooms-${PORT}.json`);
+const before = loadState(STATE_FILE);
+
 // YouTube-style hosting of uploaded videos (needs ffmpeg + ffprobe; see media.ts)
 const media = createMedia({
+  saved: before.media,
   dir: process.env.MEDIA_DIR ?? resolve(fileURLToPath(new URL('../.media', import.meta.url))),
   ffmpeg: FFMPEG.path,
   ffprobe: FFPROBE.path,
@@ -125,6 +132,17 @@ const media = createMedia({
   isHost: (room, token) => !!rooms.get(room)?.core.isHostToken(token),
   tooManyFetches: (req, res) => limited(req, res, fetchLimit),
 });
+
+for (const saved of before.rooms) {
+  getRoom(saved.code)?.core.restore(saved, (url) => {
+    const copy = url.match(/\/media\/([0-9a-f-]{36})\//);
+    return !copy || media.has(copy[1]!);
+  });
+}
+if (before.rooms.length) console.log(`[server] opened ${before.rooms.length} room(s) again after the restart`);
+const saveState = STATE_FILE
+  ? keepState(STATE_FILE, () => ({ rooms: [...rooms.values()].map((e) => e.core.save()).filter((r) => r !== null), media: media.save() }))
+  : null;
 
 // YouTube search, playlists and suggestions for the Queue tab (yt-dlp, no API key; see yt.ts)
 const yt = createYt(YTDLP.path);
@@ -363,8 +381,10 @@ server.listen(PORT, HOST, () => {
   if (lan.length) console.log(`[server] on your network: ${lan.join('  ')}`);
 });
 
-for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+for (const sig of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
   process.on(sig, () => {
+    saveState?.(); // first, while everyone is still in their room
+    media.stop();
     wss.close();
     server.close();
     process.exit(0);
